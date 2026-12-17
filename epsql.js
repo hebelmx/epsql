@@ -1,235 +1,134 @@
-module.exports = function(RED) {
+module.exports = function (RED) {
+    'use strict';
 
-	'use strict';
+    const mustache = require('mustache');
+    const odbc = require('odbc');
+    const buildConnectionString = require('./lib/connection-string');
+    const Pool = require('./lib/pool');
 
-	var mustache = require('mustache');
+    const DEFAULT_CONNECTIONS = 4;
+    const LOGIN_TIMEOUT = 15; // seconds
 
-	var sql = require('odbc');
+    // odbc puts the useful text in odbcErrors
+    function toError(err) {
+        const details = (err.odbcErrors || []).filter((e) => e.message);
+        if (!details.length) return err;
+        const error = new Error(details.map((e) => e.message.trim()).join(' | '));
+        error.code = details[0].state;
+        return error;
+    }
 
+    // Other nodes and JSON cannot handle BigInt
+    function fromBigInt(value) {
+        if (typeof value !== 'bigint') return value;
+        const number = Number(value);
+        return Number.isSafeInteger(number) ? number : value.toString();
+    }
 
+    function toRows(result) {
+        return Array.from(result, (row) => {
+            const copy = {};
+            Object.keys(row).forEach((key) => { copy[key] = fromBigInt(row[key]); });
+            return copy;
+        });
+    }
 
-	function connection(config) {
+    // ---------- Connection ----------
 
-	    RED.nodes.createNode(this, config);
+    function EpsqlConnection(config) {
+        RED.nodes.createNode(this, config);
 
-	    
+        const node = this;
+        const credentials = node.credentials || {};
+        const max = Math.max(1, parseInt(config.connections, 10) || DEFAULT_CONNECTIONS);
+        const pool = new Pool(async function () {
+            return odbc.connect({
+                connectionString: buildConnectionString(config, credentials),
+                loginTimeout: LOGIN_TIMEOUT
+            });
+        }, max);
 
-        var node = this;
-
-	    this.config = {
-
-            user: node.credentials.username,
-
-            password : node.credentials.password,
-
-            server : config.server,
-
-            driver : config.driver,
-
-            database : config.database,
-
-            options : {
-
-                           encrypt : config.encyption
-
-                       }
-
+        node.query = async function (sql, params) {
+            let connection;
+            try {
+                connection = await pool.acquire();
+                const result = params ? await connection.query(sql, params) : await connection.query(sql);
+                pool.release(connection);
+                return result;
+            } catch (err) {
+                const error = toError(err);
+                // The connection may be broken, or inside a failed transaction
+                if (connection) pool.discard(connection);
+                // SQLSTATE 08: connection lost, so the idle ones are lost too
+                if (/^08/.test(error.code)) pool.discardIdle();
+                throw error;
+            }
         };
 
-        
+        node.on('close', function (done) {
+            pool.close().then(() => done(), done);
+        });
+    }
+    RED.nodes.registerType('epsql-CN', EpsqlConnection, {
+        credentials: {
+            username: { type: 'text' },
+            password: { type: 'password' }
+        }
+    });
 
-        
+    // ---------- Query ----------
 
-	    this.connection = sql;
+    function EpsqlQuery(config) {
+        RED.nodes.createNode(this, config);
 
+        const node = this;
+        const connection = RED.nodes.getNode(config.epsqlCN);
+        // Flows saved before 0.1.0 always used templates
+        const useTemplate = config.template !== false;
+        const outField = config.outField || 'payload';
+        const paramsField = config.paramsField || 'params';
+        let running = 0;
 
-
-/*	   	node.on('close',function(){
-
-	   		node.pool.close(function(){});
-
-	   	})
-
-*/	}
-
-  	RED.nodes.registerType('epsql-CN', connection, {
-
-	    credentials: {
-
-			username: {type:'text'},
-
-			password: {type:'password'}
-
-	    }
-
-	});
-
-
-
-  	function epsql(config) {
-
-	    RED.nodes.createNode(this, config);
-
-	    var epsqlCN = RED.nodes.getNode(config.epsqlCN);
-
-	    this.query = config.query;
-
-	    this.connection = epsqlCN.connection;
-
-	    this.config = epsqlCN.config;
-
-	    this.outField = config.outField;
-
-	    
-
-        var node = this;
-
-	    var b = node.outField.split('.');
-
-        var i = 0;
-
-        var r = null;
-
-        var m = null;
-
-        var rec = function(obj) {
-
-            i += 1;
-
-            if ((i < b.length) && (typeof obj[b[i-1]] === 'object')) {
-
-                rec(obj[b[i-1]]); // not there yet - carry on digging
-
+        function getQuery(msg) {
+            let sql = config.query || '';
+            if (useTemplate) sql = mustache.render(sql, msg);
+            if (!sql.trim()) sql = msg.payload;
+            if (typeof sql !== 'string' || !sql.trim()) {
+                throw new Error('There is no query, in the node or in msg.payload');
             }
+            return sql;
+        }
 
-            else {
+        function getParams(msg) {
+            const params = RED.util.getMessageProperty(msg, paramsField);
+            if (params === undefined || params === null) return undefined;
+            if (!Array.isArray(params)) throw new Error('msg.' + paramsField + ' must be an array');
+            return params.length ? params : undefined;
+        }
 
-                 if (i === b.length) { // we've finished so assign the value
-
-                     obj[b[i-1]] = r;
-
-                     node.send(m);
-
-                     node.status({});
-
-                 }
-
-                 else {
-
-                     obj[b[i-1]] = {}; // needs to be a new object so create it
-
-                     rec(obj[b[i-1]]); // and carry on digging
-
-                 }
-
+        node.on('input', async function (msg, send, done) {
+            running++;
+            node.status({ fill: 'blue', shape: 'dot', text: 'running' });
+            try {
+                if (!connection) throw new Error('No connection is configured');
+                const result = await connection.query(getQuery(msg), getParams(msg));
+                RED.util.setMessageProperty(msg, outField, toRows(result), true);
+                // Rows changed by INSERT, UPDATE or DELETE
+                msg.rowCount = fromBigInt(result.count);
+                running--;
+                if (!running) node.status({});
+                send(msg);
+                done();
+            } catch (err) {
+                running--;
+                node.status({ fill: 'red', shape: 'ring', text: 'error' });
+                done(err);
             }
-
-        };
-
-        
-
-        node.on('input',function(msg){
-
-            console.log(node.config);
-
-	    console.log(msg);
-
-            var odbc = require("odbc");
-
-//            var connectionString = "DSN=MSSQLTEST;UID=sa;PWD=sa;DATABASE=Produccion";
-
-// Falta validar que la configuracion tenga valores corectos
-
-            var connectionString="DSN="+node.config.driver+"; UID="+node.config.user+"; PWD="+node.config.password+"; DATABASE="+node.config.database
-
-//            var connectionString = "DSN=MSSQLTEST;UID=sa;PWD=sa;DATABASE=Produccion";
-
-
-
-
-
-	    var db = new odbc.Database();  
-
-
-
-        node.status({fill:'blue',shape:'dot',text:'connecting'});
-
-
-
-	db.open(connectionString, function(err){
-
- 		if(err){
-
-  			console.log(err.message);
-
-		        node.status({fill:'red',shape:'ring',text:'Error'});
-
-			msg.payload=err.message;
-
-    		        node.send(msg);
-
-			return;
-
-		}; //end of error
-
-
-
-		/*
-
-			Once the connection is open you can query it.
-
-			That means if you tried to query it outside or before this handler finished, it would say...
-
-			"Connection Not Open"
-
-		*/
-
-          node.status({fill:'blue',shape:'dot',text:'requesting'});
-
-
-
-              var query = mustache.render(node.query,msg);              
-
-              if (!query || (query === '')) {
-
-                  query = msg.payload;
-
-              } // end of if
-
-
-
-		db.query(query, function(err, rows, moreResultSets){
-
-			if(err){
-
-				console.log(err.message);
-
-                                node.status({fill:'red',shape:'ring',text:'Error'});
-
-
-
-			}; //end of error
-
-			console.log(rows);
-
-                        node.status({fill:'blue',shape:'dot',text:'results ready'});
-
-			msg.payload=rows;
-
-    		        node.send(msg);
-
-                      node.status({fill:'blue',shape:'dot',text:'finish'});
-
-		});  //End of db.querry
-
-              });  // end of db.open
-
-        }); // end of node.on
-
-
-
-	}
-
-  	RED.nodes.registerType('epsql', epsql);
-
+        });
+
+        node.on('close', function () {
+            node.status({});
+        });
+    }
+    RED.nodes.registerType('epsql', EpsqlQuery);
 };
