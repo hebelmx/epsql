@@ -44,10 +44,22 @@ The rows are sent in `msg.payload` as an array of objects, and the number of cha
 
 Mustache templates such as `{{{payload.table}}}` are optional. They insert the text as it is, so only use them with values you trust.
 
+SQL Server
+-----------
+
+On Linux, use [Microsoft's ODBC driver](https://learn.microsoft.com/sql/connect/odbc/linux-mac/installing-the-microsoft-odbc-driver-for-sql-server).
+
+* Driver 18 checks the certificate of the server. If the error says *certificate verify failed*, install a trusted certificate on the server. On a trusted network you can add `TrustServerCertificate=yes` to the connection string instead.
+* If the error is *Invalid Descriptor Index*, put `VARCHAR(MAX)`, `NVARCHAR(MAX)`, `VARBINARY(MAX)` and `XML` columns last in the `SELECT`.
+* Start stored procedures with `SET NOCOUNT ON`. Otherwise the node can return the number of changed rows instead of your rows.
+* Only the first result of a query is returned.
+* Write dates in `msg.params` as text, for example `"2026-01-31 14:30:00"`.
+* The FreeTDS driver connects, but does not support `msg.params`.
+
 Tested databases
 -----------
 
-The automated tests run with the SQLite and PostgreSQL drivers. Other ODBC drivers should work, but have not been tested yet. Reports are welcome in the [issues](https://github.com/hebelmx/epsql/issues).
+The automated tests run with the SQLite and PostgreSQL drivers. They also pass with SQL Server 2022 and Microsoft's driver 18 on Debian 12 and 13, but that test is run by hand. Other ODBC drivers should work, but have not been tested yet. Reports are welcome in the [issues](https://github.com/hebelmx/epsql/issues).
 
 Upgrading from 0.0.x
 -----------

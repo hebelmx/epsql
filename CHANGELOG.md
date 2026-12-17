@@ -6,4 +6,6 @@ Version: 0.1.0
 - [FEATURE] Query parameters with `?` and `msg.params`. Templates are off by default in new nodes (#6)
 - [BUGFIX] "Result to" works, and connections can use a connection string instead of a DSN (#7)
 - [FEATURE] `msg.rowCount` has the number of changed rows
+- [BUGFIX] On Linux, Microsoft's SQL Server driver no longer blocks or crashes Node-RED
+- [BUGFIX] Bits are `true` or `false`, and binary values are Buffers
 - [CHANGE] Requires Node.js 20 and Node-RED 3 or later
