@@ -1,275 +1,185 @@
+<script type="text/html" data-template-name="epsql-CN">
+    <div class="form-row">
+        <label for="node-config-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-config-input-name" placeholder="Name">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-mode"><i class="fa fa-random"></i> Connect with</label>
+        <select id="node-config-input-mode">
+            <option value="dsn">DSN</option>
+            <option value="string">Connection string</option>
+        </select>
+    </div>
+    <div class="epsql-dsn">
+    <div class="form-row">
+        <label for="node-config-input-driver"><i class="fa fa-server"></i> DSN</label>
+        <input type="text" id="node-config-input-driver" placeholder="Name in odbc.ini">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-database"><i class="fa fa-database"></i> Database</label>
+        <input type="text" id="node-config-input-database" placeholder="Optional">
+    </div>
+    </div>
+    <div class="epsql-string">
+    <div class="form-row">
+        <label for="node-config-input-connectionString"><i class="fa fa-server"></i> String</label>
+        <input type="text" id="node-config-input-connectionString" placeholder="Driver={...};Server=...;Database=...">
+    </div>
+        <div class="form-tips" style="margin-bottom: 12px;">Enter the user and password below, not in the string, so they are stored encrypted.</div>
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-username"><i class="fa fa-user"></i> Username</label>
+        <input type="text" id="node-config-input-username" placeholder="">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-password"><i class="fa fa-lock"></i> Password</label>
+        <input type="password" id="node-config-input-password" placeholder="">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-connections"><i class="fa fa-plug"></i> Connections</label>
+        <input type="text" id="node-config-input-connections" placeholder="4" style="width: 60px;">
+    </div>
+</script>
+
+<script type="text/html" data-help-name="epsql-CN">
+    <p>A database connection through ODBC. The ODBC driver for the database must be installed on the computer that runs Node-RED.</p>
+    <dl class="message-properties">
+        <dt>DSN</dt><dd>the name of a data source, defined in <code>/etc/odbc.ini</code> or in the Windows ODBC administrator.</dd>
+        <dt>Connection string</dt><dd>connects without a DSN. The options depend on the driver.</dd>
+        <dt>Connections</dt><dd>how many queries can run at the same time. Use 1 to keep messages in order.</dd>
+    </dl>
+</script>
+
 <script type="text/javascript">
-    RED.nodes.registerType('epsql-CN',{
+    RED.nodes.registerType('epsql-CN', {
         category: 'config',
         defaults: {
-            name: {value:""},
-            driver: {value:""},
-            server: {value:""},
-            encyption:{value:true},
-            database: {value:""}
+            name: { value: '' },
+            mode: { value: 'dsn' },
+            driver: { value: '', validate: function (v) { return this.mode === 'string' || !!v; } },
+            database: { value: '' },
+            connectionString: { value: '', validate: function (v) { return this.mode !== 'string' || !!v; } },
+            connections: { value: '4', validate: function (v) { return !v || /^[1-9]\d?$/.test(v); } }
         },
         credentials: {
-            username: {type:"text"},
-            password: {type:"password"}
+            username: { type: 'text' },
+            password: { type: 'password' }
         },
-        label: function() {
-            return this.name || "epsql-CN";
+        label: function () {
+            return this.name || (this.mode !== 'string' && this.driver) || 'epsql-CN';
+        },
+        oneditprepare: function () {
+            // Flows saved before 0.1.0 have no mode
+            $('#node-config-input-mode').val(this.mode || 'dsn').on('change', function () {
+                var dsn = $(this).val() === 'dsn';
+                $('.epsql-dsn').toggle(dsn);
+                $('.epsql-string').toggle(!dsn);
+            }).trigger('change');
         }
     });
 </script>
 
-
-
-<script type="text/x-red" data-template-name="epsql-CN">
-
+<script type="text/html" data-template-name="epsql">
     <div class="form-row">
-
-        <label for="node-config-input-name"><i class="icon-bookmark"></i> Name</label>
-
-        <input type="text" id="node-config-input-name" placeholder="Connection Name">
-
+        <label for="node-input-epsqlCN"><i class="fa fa-database"></i> Connection</label>
+        <input type="text" id="node-input-epsqlCN" placeholder="">
     </div>
-
     <div class="form-row">
-
-        <label for="node-config-input-server"><i class="icon-bookmark"></i> Server</label>
-
-        <input type="text" id="node-config-input-server" placeholder="Server name or IP">
-
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="Name">
     </div>
-
+    <div class="form-row" style="margin-bottom: 0;">
+        <label for="node-input-query" style="width: 100%;"><i class="fa fa-file-code-o"></i> Query</label>
+        <input type="hidden" id="node-input-query">
+    </div>
+    <div class="form-row node-text-editor-row">
+        <div style="height: 250px; min-height: 150px;" class="node-text-editor" id="node-input-query-editor"></div>
+    </div>
     <div class="form-row">
-
-        <label for="node-config-input-driver"><i class="icon-bookmark"></i> Driver</label>
-
-        <input type="text" id="node-config-input-driver" placeholder="driver name">
-
+        <label for="node-input-paramsField"><i class="fa fa-list-ol"></i> Parameters</label>
+        msg.<input type="text" id="node-input-paramsField" placeholder="params" style="width: 64%;">
     </div>
-
     <div class="form-row">
-
-        <label for="node-config-input-username"><i class="fa fa-user"></i> Username</label>
-
-        <input type="text" id="node-config-input-username">
-
+        <label for="node-input-outField"><i class="fa fa-edit"></i> Result to</label>
+        msg.<input type="text" id="node-input-outField" placeholder="payload" style="width: 64%;">
     </div>
-
     <div class="form-row">
-
-        <label for="node-config-input-password"><i class="fa fa-lock"></i> Password</label>
-
-        <input type="password" id="node-config-input-password">
-
+        <label>&nbsp;</label>
+        <input type="checkbox" id="node-input-template" style="display: inline-block; width: auto; vertical-align: top;">
+        <label for="node-input-template" style="width: 70%;">Use mustache templates in the query</label>
     </div>
-
-    <div class="form-row">
-
-        <label for="node-config-input-database"><i class="fa fa-user"></i> Database</label>
-
-        <input type="text" id="node-config-input-database">
-
-    </div>
-
-    <div class="form-row">
-
-        <label for="node-config-input-encyption"><i class="fa fa-user"></i> Use Encryption?</label>
-
-        <input type="checkbox" id="node-config-input-encyption">
-
-        <div class="form-tips">SQL Databases hosted on Azure will need this checked</div>
-
-    </div>
-
 </script>
 
-
+<script type="text/html" data-help-name="epsql">
+    <p>Runs a query in a database through ODBC.</p>
+    <h3>Inputs</h3>
+    <dl class="message-properties">
+        <dt class="optional">params <span class="property-type">array</span></dt>
+        <dd>the values for the <code>?</code> placeholders in the query, in order.</dd>
+        <dt class="optional">payload <span class="property-type">string</span></dt>
+        <dd>the query, if the one in the node is empty.</dd>
+    </dl>
+    <h3>Outputs</h3>
+    <dl class="message-properties">
+        <dt>payload <span class="property-type">array</span></dt>
+        <dd>the rows, one object per row. <i>Result to</i> can choose another property.</dd>
+        <dt>rowCount <span class="property-type">number</span></dt>
+        <dd>the number of rows changed by an INSERT, UPDATE or DELETE, if the driver reports it.</dd>
+    </dl>
+    <h3>Details</h3>
+    <p>Use parameters for values that come from messages:</p>
+    <pre>INSERT INTO readings (tag, value) VALUES (?, ?)</pre>
+    <p>with <code>msg.params = ["TT-101", 72.5]</code>.</p>
+    <p>Templates such as <code>{{{payload.table}}}</code> insert the text as it is, so anyone who controls the message can change the query. Only use them with values you trust.</p>
+    <p>If a query fails, the error can be handled with a Catch node.</p>
+</script>
 
 <script type="text/javascript">
-    RED.nodes.registerType('epsql',{
+    RED.nodes.registerType('epsql', {
         category: 'storage',
         color: '#C0DEED',
         defaults: {
-            epsqlCN: {type:"epsql-CN"},
-            name: {value:""},
-            query: {value: ""},
-            outField: {value:"payload"}
+            epsqlCN: { type: 'epsql-CN', required: true },
+            name: { value: '' },
+            query: { value: '' },
+            paramsField: { value: 'params' },
+            outField: { value: 'payload' },
+            template: { value: false }
         },
-        inputs:1,
-        outputs:1,
-        icon: "db.png",
-        label: function() {
-            return this.name||"epsql";
+        inputs: 1,
+        outputs: 1,
+        icon: 'db.svg',
+        label: function () {
+            return this.name || 'epsql';
         },
-      oneditprepare: function() {
-            /*var that = this;
-            $( "#node-input-outputs" ).spinner({
-                min:1
-            });*/
+        labelStyle: function () {
+            return this.name ? 'node_label_italic' : '';
+        },
+        oneditprepare: function () {
+            // Flows saved before 0.1.0 always used templates
+            if (this.template === undefined) $('#node-input-template').prop('checked', true);
             this.editor = RED.editor.createEditor({
                 id: 'node-input-query-editor',
-                mode: 'ace/mode/javascript',
-                value: $("#node-input-query").val(),
-                globals: {
-                    msg:true,
-                    context:true,
-                    RED: true,
-                    util: true,
-                    flow: true,
-                    global: true,
-                    console: true,
-                    Buffer: true,
-                    setTimeout: true,
-                    clearTimeout: true,
-                    setInterval: true,
-                    clearInterval: true
-                }
+                mode: 'ace/mode/sql',
+                value: $('#node-input-query').val()
             });
-            RED.library.create({
-                url:"storage", // where to get the data from
-                type:"storage", // the type of object the library is for
-                editor:this.editor, // the field name the main text body goes to
-                mode:"ace/mode/javascript",
-                fields:['name']
-            });
-            this.editor.focus();
         },
-	oneditsave: function() {
-            var annot = this.editor.getSession().getAnnotations();
-            this.noerr = 0;
-            $("#node-input-noerr").val(0);
-            for (var k=0; k < annot.length; k++) {
-                //console.log(annot[k].type,":",annot[k].text, "on line", annot[k].row);
-                if (annot[k].type === "error") {
-                    $("#node-input-noerr").val(annot.length);
-                    this.noerr = annot.length;
-                }
-            }
-            $("#node-input-query").val(this.editor.getValue());
+        oneditsave: function () {
+            $('#node-input-query').val(this.editor.getValue());
+            this.editor.destroy();
             delete this.editor;
         },
-        oneditresize: function(size) {
-            var rows = $("#dialog-form>div:not(.node-text-editor-row)");
-            var height = $("#dialog-form").height();
-            for (var i=0;i<rows.size();i++) {
-                height -= $(rows[i]).outerHeight(true);
-            }
-            var editorRow = $("#dialog-form>div.node-text-editor-row");
-            height -= (parseInt(editorRow.css("marginTop"))+parseInt(editorRow.css("marginBottom")));
-            $(".node-text-editor").css("height",height+"px");
+        oneditcancel: function () {
+            this.editor.destroy();
+            delete this.editor;
+        },
+        oneditresize: function () {
+            var height = $('#dialog-form').height();
+            $('#dialog-form>div:not(.node-text-editor-row)').each(function () {
+                height -= $(this).outerHeight(true);
+            });
+            $('#node-input-query-editor').css('height', Math.max(150, height - 20) + 'px');
             this.editor.resize();
         }
     });
-</script>
-
-
-
-<script type="text/x-red" data-template-name="epsql">
-
-    <div class="form-row">
-
-        <label for="node-input-epsqlCN"><i class="icon-tag"></i> Connection</label>
-
-        <input type="text" id="node-input-epsqlCN">
-
-    </div>
-
-    <div class="form-row">
-
-        <label for="node-input-name"><i class="icon-tag"></i> Name</label>
-
-        <input type="text" id="node-input-name" placeholder="Name">
-
-    </div>
-
-    <div class="form-row" style="margin-bottom: 0px;">
-
-        <label for="node-input-query" style="width: 100% !important;"><i class="fa fa-comments"></i> Query</label>
-
-        <input type="hidden" id="node-input-query" autofocus="autofocus">	
-
-    </div>
-
-    <div class="form-row node-text-editor-row">
-
-        <div style="height: 250px; min-height:150px;" class="node-text-editor" id="node-input-query-editor" ></div>
-
-    </div>
-
-    <div class="form-tips">Tip: You can uses the <i><a href="http://mustache.github.io/mustache.5.html" target="_new">mustache</a></i> format.</div>
-
-    <div class="form-row">
-
-        <label for="node-input-outField"><i class="fa fa-edit"></i> Result to</label>
-
-        msg.<input type="text" id="node-input-outField" placeholder="payload" style="width: 64%;">
-
-    </div>
-
-</script>
-
-
-
-<script type="text/x-red" data-help-name="epsql">
-
-    <p>Node for Node-RED to ODBC</p>
-
-    <h4>Query</h4>
-
-    <p>You can uses the <i><a href="http://mustache.github.io/mustache.5.html" target="_new">mustache</a></i> format.</br>
-
-    Example: <i>SELECT * FROM Test WHERE Name = {{{payload.name}}}</i></p>
-
-    Basado en contrib mssql
-    Se requiere un driver configurado
-    actualmente no se usa el server del campo, se usa el del driver
-    /etc/odbc.ini
-/etc/odbcinst.ini
-ejemplos:
-
-
-gedit /etc/odbc.ini
-
-[MSSQLTEST]  
-Driver = ODBC Driver 13 for SQL Server
-Server =  192.168.1.23,1434
-
-
-gedit /etc/odbcinst.ini
-
-[ODBC Driver 13 for SQL Server]
-Description=Microsoft ODBC Driver 13 for SQL Server
-Driver=/opt/microsoft/msodbcsql/lib64/libmsodbcsql-13.0.so.0.0
-Threading=1
-UsageCount=3
-
-debe estar funcionando:
-isql -v MSSQLTEST sa sa
-
-se requiere
-sudo apt-get install -y unixodbc unixodbc-dev
-npm install -g --unsafe-perm odbc
-sudo apt-get install -y libgcrypt20-dev
-sudo apt-get install -y libssh2-1-dev
-
-wget https://download.microsoft.com/download/2/E/5/2E58F097-805C-4AB8-9FC6-71288AB4409D/msodbcsql-13.0.0.0.tar.gz
-
-tar -zxvf msodbcsql-13.0.0.0.tar.gz
-cd msodbcsql-13.0.0.0
-./install.sh verify
-./install.sh install --force
-
-
-
-
-
-
-
-
-    Abel Briones
-
-    <p><i><a href="http://www.exxerpro.com" target="_new">Exxerpro Solutions SA de CV</a></i></br><i></i></p>
-
-
-
-
 </script>
