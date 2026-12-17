@@ -7,6 +7,7 @@ const assert = require('node:assert');
 
 const connectionString = process.env.EPSQL_TEST_CONNECTION;
 const options = { skip: connectionString ? false : 'EPSQL_TEST_CONNECTION is not set' };
+const sqlServer = { skip: /SQL Server/.test(connectionString) ? false : 'Only for SQL Server' };
 
 let helper, nodes;
 if (connectionString) {
@@ -104,9 +105,16 @@ test('Catch gets an error for an empty query, wrong params or a missing DSN', op
     await load();
     assert.match((await run({ payload: 5 })).error.message, /no query/);
     assert.match((await run({ payload: 'SELECT 1', params: 'x' })).error.message, /must be an array/);
+    assert.match((await run({ payload: 'SELECT 1', params: [new Date()] })).error.message, /Convert it to text/);
     await helper.unload();
     await load({}, { mode: 'dsn', driver: 'missing_dsn', connectionString: undefined });
     assert.ok((await run({ payload: 'SELECT 1' })).error);
+});
+
+test('SQL Server: bits are booleans and binary values are buffers', sqlServer, async () => {
+    await load();
+    const { payload } = await sql('SELECT CAST(0 AS BIT) AS b0, CAST(1 AS BIT) AS b1, CAST(NULL AS BIT) AS empty, 0xDEADBEEF AS bin');
+    assert.deepStrictEqual(payload, [{ b0: false, b1: true, empty: null, bin: Buffer.from('deadbeef', 'hex') }]);
 });
 
 test('many messages at the same time all get an answer', options, async () => {

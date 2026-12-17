@@ -1,8 +1,12 @@
 module.exports = function (RED) {
     'use strict';
 
+    // Before any driver is loaded
+    require('./lib/isolate-openssl')();
+
     const mustache = require('mustache');
     const odbc = require('odbc');
+    const util = require('util');
     const buildConnectionString = require('./lib/connection-string');
     const Pool = require('./lib/pool');
 
@@ -14,7 +18,8 @@ module.exports = function (RED) {
         const details = (err.odbcErrors || []).filter((e) => e.message);
         if (!details.length) return err;
         const error = new Error(details.map((e) => e.message.trim()).join(' | '));
-        error.code = details[0].state;
+        // SQL Server reports a lost connection after other errors
+        error.code = (details.find((e) => /^08/.test(e.state)) || details[0]).state;
         return error;
     }
 
@@ -26,9 +31,16 @@ module.exports = function (RED) {
     }
 
     function toRows(result) {
+        const bits = new Set((result.columns || []).filter((c) => c.dataType === odbc.SQL_BIT).map((c) => c.name));
         return Array.from(result, (row) => {
             const copy = {};
-            Object.keys(row).forEach((key) => { copy[key] = fromBigInt(row[key]); });
+            Object.keys(row).forEach((key) => {
+                const value = row[key];
+                // odbc gives bits as text, and "0" counts as true in JavaScript
+                if (bits.has(key) && typeof value === 'string') copy[key] = value === '1';
+                else if (value instanceof ArrayBuffer) copy[key] = Buffer.from(value);
+                else copy[key] = fromBigInt(value);
+            });
             return copy;
         });
     }
@@ -103,6 +115,10 @@ module.exports = function (RED) {
             const params = RED.util.getMessageProperty(msg, paramsField);
             if (params === undefined || params === null) return undefined;
             if (!Array.isArray(params)) throw new Error('msg.' + paramsField + ' must be an array');
+            // odbc does not accept them, and only the user knows the time zone to use
+            if (params.some((p) => util.types.isDate(p))) {
+                throw new Error('msg.' + paramsField + ' has a Date. Convert it to text, for example "2026-01-31 14:30:00"');
+            }
             return params.length ? params : undefined;
         }
 
